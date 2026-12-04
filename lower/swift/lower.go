@@ -174,52 +174,75 @@ func (l *lowerer) inferSignalType(expr *nir.RxExpr) (string, error) {
 }
 
 func (l *lowerer) lowerView(n *gotreesitter.Node) (nir.View, error) {
+	open := n
 	switch n.Type(l.lang) {
 	case "jsx_element":
-		open := fieldChild(n, l.lang, "open")
-		element := &nir.Element{
-			Tag:  tagName(l.src, fieldChild(open, l.lang, "name")),
-			Span: span(n),
+		open = fieldChild(n, l.lang, "open")
+		close := fieldChild(n, l.lang, "close")
+		tag := text(l.src, fieldChild(open, l.lang, "name"))
+		if endTag := text(l.src, fieldChild(close, l.lang, "name")); endTag != tag {
+			return nil, fmt.Errorf("closing tag </%s> does not match <%s>", endTag, tag)
 		}
-		for _, attr := range fieldChildren(open, l.lang, "attributes") {
-			name := text(l.src, fieldChild(attr, l.lang, "name"))
-			value := fieldChild(attr, l.lang, "value")
-			if isEventName(name) {
-				block, err := l.lowerHandler(value)
-				if err != nil {
-					return nil, err
-				}
-				element.Handlers = append(element.Handlers, nir.Handler{
-					Event: canonicalEventName(name),
-					Body:  block,
-					Span:  span(attr),
-				})
-				continue
-			}
-			expr, err := l.lowerExpressionContainer(value)
-			if err != nil {
-				return nil, err
-			}
-			element.Attrs = append(element.Attrs, nir.Attr{Name: name, Value: valueOrZero(expr), Span: span(attr)})
-		}
-		for _, child := range fieldChildren(n, l.lang, "children") {
-			view, err := l.lowerJSXChild(child)
-			if err != nil {
-				return nil, err
-			}
-			if view != nil {
-				element.Children = append(element.Children, view)
-			}
-		}
-		return element, nil
 	case "jsx_self_closing_element":
-		return &nir.Element{
-			Tag:  tagName(l.src, fieldChild(n, l.lang, "name")),
-			Span: span(n),
-		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported view node %s", n.Type(l.lang))
 	}
+
+	element := &nir.Element{
+		Tag:  text(l.src, fieldChild(open, l.lang, "name")),
+		Span: span(n),
+	}
+	for _, attr := range fieldChildren(open, l.lang, "attributes") {
+		if attr.Type(l.lang) == "jsx_spread_attribute" {
+			return nil, fmt.Errorf("Swift-GSX does not support spread attributes")
+		}
+		name := text(l.src, fieldChild(attr, l.lang, "name"))
+		value := fieldChild(attr, l.lang, "value")
+		if isEventName(name) {
+			block, err := l.lowerHandler(value)
+			if err != nil {
+				return nil, err
+			}
+			element.Handlers = append(element.Handlers, nir.Handler{
+				Event: canonicalEventName(name),
+				Body:  block,
+				Span:  span(attr),
+			})
+			continue
+		}
+		expr, err := l.lowerAttributeValue(attr, value)
+		if err != nil {
+			return nil, err
+		}
+		element.Attrs = append(element.Attrs, nir.Attr{Name: name, Value: *expr, Span: span(attr)})
+	}
+	for _, child := range fieldChildren(n, l.lang, "children") {
+		view, err := l.lowerJSXChild(child)
+		if err != nil {
+			return nil, err
+		}
+		if view != nil {
+			element.Children = append(element.Children, view)
+		}
+	}
+	return element, nil
+}
+
+func (l *lowerer) lowerAttributeValue(attr, value *gotreesitter.Node) (*nir.RxExpr, error) {
+	if value == nil {
+		return &nir.RxExpr{Kind: "literal", Literal: &nir.Literal{Type: "bool", Value: "true"}, Span: span(attr)}, nil
+	}
+	if value.Type(l.lang) == "jsx_string_literal" {
+		return l.lowerRxExpr(value)
+	}
+	expr, err := l.lowerExpressionContainer(value)
+	if err != nil {
+		return nil, err
+	}
+	if expr == nil {
+		return nil, fmt.Errorf("missing Swift-GSX attribute expression")
+	}
+	return expr, nil
 }
 
 func (l *lowerer) lowerJSXChild(n *gotreesitter.Node) (nir.View, error) {
@@ -298,7 +321,7 @@ func (l *lowerer) lowerRxExpr(n *gotreesitter.Node) (*nir.RxExpr, error) {
 			Literal: &nir.Literal{Type: "int", Value: text(l.src, n)},
 			Span:    span(n),
 		}, nil
-	case "string_literal":
+	case "string_literal", "jsx_string_literal":
 		value, err := strconv.Unquote(text(l.src, n))
 		if err != nil {
 			return nil, fmt.Errorf("unsupported Swift string literal: %w", err)
@@ -384,25 +407,6 @@ func canonicalEventName(name string) string {
 	}
 	runes[0] = unicode.ToLower(runes[0])
 	return string(runes)
-}
-
-func valueOrZero(expr *nir.RxExpr) nir.RxExpr {
-	if expr == nil {
-		return nir.RxExpr{}
-	}
-	return *expr
-}
-
-func tagName(src []byte, n *gotreesitter.Node) string {
-	if n == nil {
-		return ""
-	}
-	for _, child := range namedChildren(n) {
-		if got := tagName(src, child); got != "" {
-			return got
-		}
-	}
-	return text(src, n)
 }
 
 func navigationText(src []byte, n *gotreesitter.Node, lang *gotreesitter.Language) string {
