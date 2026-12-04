@@ -76,3 +76,53 @@ func TestLowerEscapedString(t *testing.T) {
 		t.Fatalf("child = %#v", element.Children[0])
 	}
 }
+
+func TestLowerUsesAttributesOnBothElementForms(t *testing.T) {
+	lang, err := grammar.SwiftGSXLanguage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{
+		`<UI.Badge label="A \"B\"" enabled count={3} />`,
+		`<UI.Badge label="A \"B\"" enabled count={3}></UI.Badge>`,
+	} {
+		src := []byte("func Badge() -> Node { return " + tag + " }")
+		tree, err := gotreesitter.NewParser(lang).Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		if tree.RootNode().HasError() {
+			t.Fatal(tree.RootNode().SExpr(lang))
+		}
+		mod, err := Lower(tree.RootNode(), src, lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		element := mod.Components[0].Body.(*nir.Element)
+		if element.Tag != "UI.Badge" || len(element.Attrs) != 3 {
+			t.Fatalf("lowered element = %+v", element)
+		}
+		for i, want := range []nir.Literal{{Type: "string", Value: `A "B"`}, {Type: "bool", Value: "true"}, {Type: "int", Value: "3"}} {
+			if actual := element.Attrs[i].Value.Literal; actual == nil || *actual != want {
+				t.Fatalf("attribute %d = %+v, want %+v", i, actual, want)
+			}
+		}
+	}
+}
+
+func TestLowerRejectsMismatchedClosingTag(t *testing.T) {
+	src := []byte(`func Badge() -> Node { return <label>value</text> }`)
+	lang, err := grammar.SwiftGSXLanguage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := gotreesitter.NewParser(lang).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	if _, err := Lower(tree.RootNode(), src, lang); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("mismatched tag error = %v", err)
+	}
+}
