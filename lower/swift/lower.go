@@ -322,7 +322,7 @@ func (l *lowerer) lowerRxExpr(n *gotreesitter.Node) (*nir.RxExpr, error) {
 			Span:    span(n),
 		}, nil
 	case "string_literal", "jsx_string_literal":
-		value, err := strconv.Unquote(text(l.src, n))
+		value, err := unquoteString(text(l.src, n))
 		if err != nil {
 			return nil, fmt.Errorf("unsupported Swift string literal: %w", err)
 		}
@@ -452,6 +452,27 @@ func span(n *gotreesitter.Node) nir.Span {
 		EndLine:   int(end.Row) + 1,
 		EndCol:    int(end.Column) + 1,
 	}
+}
+
+func unquoteString(literal string) (string, error) {
+	if len(literal) < 2 || literal[0] != '\'' {
+		return strconv.Unquote(literal)
+	}
+	var decoded strings.Builder
+	remaining := literal[1 : len(literal)-1]
+	for remaining != "" {
+		value, multibyte, tail, err := strconv.UnquoteChar(remaining, '\'')
+		if err != nil {
+			return "", err
+		}
+		if multibyte {
+			decoded.WriteRune(value)
+		} else {
+			decoded.WriteByte(byte(value))
+		}
+		remaining = tail
+	}
+	return decoded.String(), nil
 }
 
 func namedChildren(n *gotreesitter.Node) []*gotreesitter.Node {

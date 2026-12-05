@@ -175,10 +175,9 @@ func SwiftGSXGrammar() *grammargen.Grammar {
 			))
 
 		g.Define("jsx_string_literal",
-			grammargen.Token(grammargen.Seq(
-				grammargen.Str(`"`),
-				grammargen.Pat(`([^"\\]|\\.)*`),
-				grammargen.Str(`"`),
+			grammargen.Token(grammargen.Choice(
+				grammargen.Pat(`"([^"\\]|\\.)*"`),
+				grammargen.Pat(`'([^'\\\r\n]|\\[^\r\n])*'`),
 			)))
 
 		g.Define("jsx_expression_container",
