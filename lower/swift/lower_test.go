@@ -126,3 +126,33 @@ func TestLowerRejectsMismatchedClosingTag(t *testing.T) {
 		t.Fatalf("mismatched tag error = %v", err)
 	}
 }
+
+func TestLowerSingleQuotedMarkupAttributes(t *testing.T) {
+	src := []byte("func Badge() -> Node { return <badge title='A \"quote\" and it\\'s fine' empty='' /> }")
+	lang, err := grammar.SwiftGSXLanguage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := gotreesitter.NewParser(lang).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	if root := tree.RootNode(); root.HasErrorOrMissing() || tree.ParseStoppedEarly() {
+		t.Fatalf("single-quoted attribute: %s", root.SExpr(lang))
+	}
+	mod, err := Lower(tree.RootNode(), src, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	element := mod.Components[0].Body.(*nir.Element)
+	if len(element.Attrs) != 2 {
+		t.Fatalf("attributes = %+v", element.Attrs)
+	}
+	for i, want := range []string{"A \"quote\" and it's fine", ""} {
+		attr := element.Attrs[i].Value.Literal
+		if attr == nil || attr.Type != "string" || attr.Value != want {
+			t.Errorf("attribute %d = %+v, want %q", i, attr, want)
+		}
+	}
+}
